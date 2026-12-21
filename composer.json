@@ -1,28 +1,28 @@
 {
-    "description": "Repair request form for the community forum: creates a discussion in the property-management tag with pending status.",
-    "autoload": {
-        "psr-4": {
-            "Hooey\\RepairForm\\": "src/"
-        }
-    },
-    "extra": {
-        "flarum-extension": {
-            "icon": {
-                "backgroundColor": "#e65100",
-                "color": "#ffffff",
-                "name": "fas fa-tools"
-            },
-            "title": "维修申请"
-        }
-    },
-    "license": "MIT",
-    "name": "leungking/repair-form",
-    "require": {
-        "php": "^8.3",
-        "flarum/core": "^2.1",
-        "flarum/tags": "^2.1",
-        "leungking/residences": "^1.1"
-    },
-    "type": "flarum-extension",
-    "version": "1.1.0"
+  "description": "Repair request form for the community forum: creates a discussion in the property-management tag with pending status.",
+  "autoload": {
+    "psr-4": {
+      "Hooey\\RepairForm\\": "src/"
+    }
+  },
+  "extra": {
+    "flarum-extension": {
+      "icon": {
+        "backgroundColor": "#e65100",
+        "color": "#ffffff",
+        "name": "fas fa-tools"
+      },
+      "title": "维修申请"
+    }
+  },
+  "license": "MIT",
+  "name": "leungking/repair-form",
+  "require": {
+    "php": "^8.3",
+    "flarum/core": "^2.1",
+    "flarum/tags": "^2.1",
+    "leungking/residences": "^1.1"
+  },
+  "type": "flarum-extension",
+  "version": "1.1.1"
 }

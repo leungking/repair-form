@@ -68,7 +68,7 @@ return [
                 $row['is_restricted'] = 0;
             }
             if ($schema->hasColumn('tags', 'is_hidden')) {
-                $row['is_hidden'] = 0;
+                $row['is_hidden'] = 1; // hidden from public tag list; visibility governed by parent 管家处 tag
             }
             if ($schema->hasColumn('tags', 'discussion_count')) {
                 $row['discussion_count'] = 0;
