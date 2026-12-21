@@ -98,6 +98,10 @@ class RepairsController implements RequestHandlerInterface
             $builder->where('discussions.user_id', $actor->id);
         }
 
+        if (isset($query['discussion_id']) && is_numeric($query['discussion_id'])) {
+            $builder->where('discussions.id', (int) $query['discussion_id']);
+        }
+
         if ($statusFilter !== null) {
             $tagId = $statusTagIds[$statusFilter] ?? null;
             $builder->where(function ($w) use ($statusFilter, $tagId, $hasRepairTable) {

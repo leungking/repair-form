@@ -407,6 +407,7 @@ class RepairStatusChangedNotification extends Notification {
   }
 }
 
+const repairStatusCache = new Map<string, string | null>();
 const discussionTagCache = new Map<string, string[]>();
 const discussionTagFetching = new Set<string>();
 let repairStatusError: string | null = null;
@@ -469,11 +470,22 @@ let repairStatusError: string | null = null;
       }
 
       const parentId = parentTagId();
-      const ids = statusTagIds();
-      const isRepair = (parentId && tagIds.includes(parentId)) || STATUS_KEYS.some((k) => ids[k] && tagIds.includes(ids[k] as string));
+      const isRepair = !!(parentId && tagIds.includes(parentId));
       if (!isRepair) return;
 
-      const current = STATUS_KEYS.find((k) => ids[k] && tagIds.includes(ids[k] as string)) || null;
+      // Structured status from hooey_repairs (status tags no longer exist).
+      if (!repairStatusCache.has(discussionId)) {
+        repairStatusCache.set(discussionId, null);
+        (app as any).request({ method: 'GET', url: '/api/hooey/repairs?discussion_id=' + discussionId }).then(
+          (res: any) => {
+            const row = (res.data || [])[0];
+            repairStatusCache.set(discussionId, row ? row.status : null);
+            m.redraw();
+          },
+          () => {}
+        );
+      }
+      const current = repairStatusCache.get(discussionId) || null;
       const next = current ? NEXT_STATUSES[current] : (['processing'] as RepairStatusKey[]);
 
       const changeStatus = async (status: RepairStatusKey) => {
