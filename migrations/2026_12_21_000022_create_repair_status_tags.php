@@ -59,7 +59,7 @@ return [
                 $row['position'] = null; // secondary / child tag
             }
             if ($schema->hasColumn('tags', 'parent_id')) {
-                $row['parent_id'] = $parentId ? (int) $parentId : null;
+                $row['parent_id'] = null; // parentless: child tags appear in sidebar under parent even when hidden
             }
             if ($schema->hasColumn('tags', 'is_primary')) {
                 $row['is_primary'] = 0;
