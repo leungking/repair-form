@@ -1,0 +1,35 @@
+leungking-repair-form:
+  admin:
+    settings:
+      parent_tag_slug_label: Property tag slug
+      parent_tag_slug_help: Slug of the tag repair threads belong to. Default property.
+      status_pending_slug_label: Pending status tag slug
+      status_processing_slug_label: Processing status tag slug
+      status_done_slug_label: Done status tag slug
+      handler_group_name_label: Handler group name
+      handler_group_name_help: User group resolved by name. Default 物业服务; create it before deploy.
+      handler_group_id_label: Handler group ID (optional override)
+      handler_group_id_help: When set, resolved by ID instead of name.
+      require_verified_label: Only verified residents may report
+      require_verified_help: On by default. Turn off to let uncertified users (e.g. tenants) report; a chosen residence must still be their own.
+  forum:
+    notifications:
+      repair_created_text: "{user} submitted a new repair request"
+      repair_status_changed_text: "{user} updated a repair status"
+    settings:
+      notify_repair_created_label: Notify me about new repair requests (property staff)
+      notify_repair_status_changed_label: Notify me when my repair status changes
+  email:
+    repair_created:
+      subject: "[Repair request] {title}"
+      body: "A new repair request was submitted: {title}. Please sign in to the forum repair list to handle it."
+    repair_status_changed:
+      subject: "[Repair {status}] {title}"
+      body: "Your repair request \"{title}\" is now: {status}. Please sign in to the forum for details."
+
+core:
+  email:
+    notification:
+      types:
+        repairCreated: New repair requests
+        repairStatusChanged: Repair status changes

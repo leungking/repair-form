@@ -1,0 +1,35 @@
+leungking-repair-form:
+  admin:
+    settings:
+      parent_tag_slug_label: 管家处标签 slug
+      parent_tag_slug_help: 维修帖所属板块标签的 slug，默认 property。
+      status_pending_slug_label: 待处理状态标签 slug
+      status_processing_slug_label: 处理中状态标签 slug
+      status_done_slug_label: 已完成状态标签 slug
+      handler_group_name_label: 处理组名称
+      handler_group_name_help: 按名称解析用户组，默认「物业服务」。部署时需先创建该组。
+      handler_group_id_label: 处理组 ID（可选覆盖）
+      handler_group_id_help: 填写后优先按 ID 解析，留空则按名称。
+      require_verified_label: 仅认证住户可申报
+      require_verified_help: 默认开启。关闭后未认证用户（如租户）也可申报；选择房屋时仍须是本人认证房屋。
+  forum:
+    notifications:
+      repair_created_text: "{user} 提交了新的维修申报"
+      repair_status_changed_text: "{user} 更新了维修状态"
+    settings:
+      notify_repair_created_label: 有新的维修申报时通知我（物业）
+      notify_repair_status_changed_label: 我的维修状态变更时通知我
+  email:
+    repair_created:
+      subject: "[维修申报] {title}"
+      body: "有新的维修申报：{title}。请登录论坛的维修列表处理。"
+    repair_status_changed:
+      subject: "[维修状态 {status}] {title}"
+      body: "你的维修申报「{title}」状态已更新为：{status}。请登录论坛查看详情。"
+
+core:
+  email:
+    notification:
+      types:
+        repairCreated: 新的维修申报
+        repairStatusChanged: 维修状态变更
