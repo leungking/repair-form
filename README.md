@@ -36,3 +36,5 @@ Flarum 2.1 维修工单插件：`/repair` 申报、`/repairs` 列表、管家处
 ## 测试
 
 `php tests/RepairStatusTest.php`（纯 PHP 状态机测试，无需论坛环境）。
+
+维修状态为结构化数据（`hooey_repairs.status`），不再使用状态标签，避免状态标签出现在公开标签列表与侧边栏。旧版创建的 repair-pending/processing/done 标签由迁移 000025 删除。

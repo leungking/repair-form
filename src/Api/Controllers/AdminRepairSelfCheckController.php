@@ -48,7 +48,7 @@ class AdminRepairSelfCheckController implements RequestHandlerInterface
                 'parent_id' => $tag && isset($tag->parent_id) ? ($tag->parent_id ? (int) $tag->parent_id : null) : null,
             ];
             if (! $tag) {
-                $missing[] = 'status_tag:'.$this->config->statusSlug($status);
+                // status tags are legacy/optional; structured status is source of truth
             }
         }
 

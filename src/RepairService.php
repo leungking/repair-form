@@ -74,15 +74,14 @@ class RepairService
     public function create(User $actor, array $data, ?Residence $residence): array
     {
         $parentTag = $this->config->parentTag();
-        $pendingTag = $this->config->statusTags()[RepairStatus::PENDING] ?? null;
-        if (! $parentTag || ! $pendingTag) {
-            throw new \RuntimeException('维修板块或待处理状态标签未配置，请管理员查看自检接口。');
+        if (! $parentTag) {
+            throw new \RuntimeException('维修板块未配置，请管理员查看自检接口。');
         }
 
         $body = $this->buildBody($data, $residence);
         $now = Carbon::now();
 
-        $result = (new Discussion())->getConnection()->transaction(function () use ($actor, $data, $residence, $parentTag, $pendingTag, $body, $now) {
+        $result = (new Discussion())->getConnection()->transaction(function () use ($actor, $data, $residence, $parentTag, $body, $now) {
             $discussion = new Discussion();
             $discussion->title = $data['title'];
             $discussion->user_id = $actor->id;
@@ -100,7 +99,7 @@ class RepairService
             $discussion->setFirstPost($post);
             $discussion->setLastPost($post);
             $discussion->refreshCommentCount();
-            $discussion->tags()->attach([(int) $parentTag->id, (int) $pendingTag->id]);
+            $discussion->tags()->attach([(int) $parentTag->id]); // status lives in hooey_repairs, not tags
             $discussion->save();
 
             $repair = new Repair();
@@ -155,16 +154,12 @@ class RepairService
     }
 
     /**
-     * Change status: update record, sync status tag, audit log, reply
+     * Change status: update structured record, audit log, reply
      * post in-thread, notify author. Caller validated the transition.
      */
     public function changeStatus(User $actor, Discussion $discussion, ?Repair $repair, string $newStatus): Repair
     {
-        $statusTags = $this->config->statusTags();
-        $newTag = $statusTags[$newStatus] ?? null;
-        if (! $newTag) {
-            throw new \RuntimeException('状态标签未配置，请管理员查看自检接口。');
-        }
+        $statusTags = $this->config->statusTags(); // legacy only, for stripping old status tags
 
         $oldStatus = $repair ? $repair->status : $this->statusFromTags($discussion);
         $oldTags = $discussion->tags->all();
@@ -173,8 +168,8 @@ class RepairService
             $statusTags
         )));
 
-        $run = function () use ($actor, $discussion, $repair, $newStatus, $newTag, $oldStatus, $oldTags, $statusTagIds) {
-            $record = (new Discussion())->getConnection()->transaction(function () use ($actor, $discussion, $repair, $newStatus, $newTag, $oldStatus, $statusTagIds) {
+        $run = function () use ($actor, $discussion, $repair, $newStatus, $oldStatus, $oldTags, $statusTagIds) {
+            $record = (new Discussion())->getConnection()->transaction(function () use ($actor, $discussion, $repair, $newStatus, $oldStatus, $statusTagIds) {
                 $record = $repair ?: new Repair();
                 if (! $record->exists) {
                     // Backfill a structured record for legacy repair threads.
@@ -189,12 +184,12 @@ class RepairService
                 }
                 $record->save();
 
+                // Strip any legacy status tags; status is structured only.
                 $currentIds = $discussion->tags->pluck('id')->map(fn ($id) => (int) $id)->all();
-                $newIds = array_values(array_unique(array_merge(
-                    array_diff($currentIds, $statusTagIds),
-                    [(int) $newTag->id]
-                )));
-                $discussion->tags()->sync($newIds);
+                $newIds = array_values(array_diff($currentIds, $statusTagIds));
+                if ($newIds !== $currentIds) {
+                    $discussion->tags()->sync($newIds);
+                }
 
                 $this->writeAuditLog($record, $actor, $oldStatus, $newStatus);
 

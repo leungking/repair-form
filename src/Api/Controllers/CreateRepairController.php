@@ -103,7 +103,7 @@ class CreateRepairController implements RequestHandlerInterface
             ]]], 403);
         }
 
-        if (! $this->config->parentTag() || ! ($this->config->statusTags()[RepairStatus::PENDING] ?? null)) {
+        if (! $this->config->parentTag()) {
             return new JsonResponse(['errors' => [[
                 'detail' => '维修板块尚未配置完成，请联系管理员（自检：/api/hooey/admin/repairs/self-check）。',
             ]]], 503);
