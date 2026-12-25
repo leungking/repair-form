@@ -28,7 +28,7 @@ class AdminRepairSelfCheckController implements RequestHandlerInterface
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         $actor = RequestUtil::getActor($request);
-        if ($actor->isGuest() || ! $actor->isAdmin()) {
+        if (! RepairConfig::isActiveUser($actor) || ! $actor->isAdmin()) {
             throw new PermissionDeniedException();
         }
 
@@ -53,9 +53,11 @@ class AdminRepairSelfCheckController implements RequestHandlerInterface
         }
 
         $group = $this->config->handlerGroup();
-        if (! $group) {
-            $missing[] = 'handler_group:'.$this->config->handlerGroupName();
+        $handlerIssue = $this->config->handlerGroupIssue();
+        if ($handlerIssue !== null) {
+            $missing[] = $handlerIssue;
         }
+        $residentGroup = $this->config->residentGroup();
 
         $hasRepairTable = Repair::tableExists();
         if (! $hasRepairTable) {
@@ -104,7 +106,13 @@ class AdminRepairSelfCheckController implements RequestHandlerInterface
                 'name' => $this->config->handlerGroupName(),
                 'id' => $group ? (int) $group->id : null,
                 'members' => $group ? count($this->config->handlerUsers()) : 0,
+                'issue' => $handlerIssue,
             ],
+            'resident_group' => [
+                'id' => $residentGroup ? (int) $residentGroup->id : null,
+                'name' => $residentGroup ? $residentGroup->name_singular : null,
+            ],
+            'warnings' => $handlerIssue !== null ? [$handlerIssue] : [],
             'require_verified' => $this->config->requireVerified(),
             'tables' => [
                 'hooey_repairs' => $hasRepairTable,

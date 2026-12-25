@@ -35,7 +35,7 @@ class RepairStatusController implements RequestHandlerInterface
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         $actor = RequestUtil::getActor($request);
-        if ($actor->isGuest() || ! $this->config->isHandler($actor)) {
+        if (! $this->config->isHandler($actor)) {
             throw new PermissionDeniedException();
         }
 
@@ -73,7 +73,11 @@ class RepairStatusController implements RequestHandlerInterface
         }
 
         $current = $repair ? $repair->status : $this->service->statusFromTags($discussion);
-        if (! RepairStatus::canTransition($current, $newStatus)) {
+
+        // Same status: idempotent success, no post/notification.
+        // The service re-checks under a row lock, so a concurrent
+        // change between here and there is still handled safely.
+        if ($current !== $newStatus && ! RepairStatus::canTransition($current, $newStatus)) {
             $fromLabel = $current ? RepairStatus::LABELS[$current] : '未知';
             return new JsonResponse(['errors' => [[
                 'detail' => "不能从「{$fromLabel}」直接改为「".RepairStatus::LABELS[$newStatus].'」。',
@@ -81,7 +85,12 @@ class RepairStatusController implements RequestHandlerInterface
         }
 
         try {
-            $record = $this->service->changeStatus($actor, $discussion, $repair, $newStatus);
+            $result = $this->service->changeStatus($actor, $discussion, $repair, $newStatus);
+            $record = $result['record'];
+        } catch (\DomainException $e) {
+            return new JsonResponse(['errors' => [['detail' => $e->getMessage()]]], 422);
+        } catch (\OverflowException $e) {
+            return new JsonResponse(['errors' => [['detail' => $e->getMessage()]]], 429);
         } catch (\Throwable $e) {
             error_log('[leungking-repair-form] status change failed: '.$e->getMessage());
 
@@ -94,6 +103,7 @@ class RepairStatusController implements RequestHandlerInterface
             'status_label' => RepairStatus::LABELS[$record->status],
             'status_tag_id' => $this->config->statusTagIds()[$record->status] ?? null,
             'assignee_id' => $record->assignee_id ? (int) $record->assignee_id : null,
+            'changed' => $result['changed'],
         ]]);
     }
 }

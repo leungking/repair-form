@@ -36,27 +36,40 @@ class RepairService
 
     /**
      * Active residence membership for the actor, optionally for one
-     * specific residence. Defensive about the residences plugin adding
-     * status/role columns: when a status column exists only 'active'
-     * counts; role is not filtered (owner/resident/tenant all count as
-     * certified for repair purposes).
+     * specific residence: status='active' and not past expires_at
+     * (the residences model's active() scope), so revoked/expired
+     * certifications confer nothing. Role is not filtered
+     * (owner/family/tenant all count as certified for repairs).
      */
     public function activeMembership(User $actor, ?int $residenceId = null): ?ResidenceMembership
     {
         try {
-            $query = ResidenceMembership::query()->where('user_id', $actor->id);
+            $query = ResidenceMembership::query()->active()
+                ->where('user_id', $actor->id);
             if ($residenceId !== null) {
                 $query->where('residence_id', $residenceId);
-            }
-
-            $schema = (new ResidenceMembership())->getConnection()->getSchemaBuilder();
-            if ($schema->hasColumn('hooey_residence_memberships', 'status')) {
-                $query->where('status', 'active');
             }
 
             return $query->orderBy('id')->first();
         } catch (\Throwable $e) {
             return null;
+        }
+    }
+
+    /** Repairs created by this user in the last hour (rate limit). */
+    public function recentCreateCount(User $actor): int
+    {
+        try {
+            if (! Repair::tableExists()) {
+                return 0;
+            }
+
+            return Repair::query()
+                ->where('user_id', $actor->id)
+                ->where('created_at', '>', Carbon::now()->subHour())
+                ->count();
+        } catch (\Throwable $e) {
+            return PHP_INT_MAX; // fail closed
         }
     }
 
@@ -155,67 +168,131 @@ class RepairService
 
     /**
      * Change status: update structured record, audit log, reply
-     * post in-thread, notify author. Caller validated the transition.
+     * post in-thread, notify author.
+     *
+     * The repair/discussion rows are locked (SELECT ... FOR UPDATE)
+     * and the current status and transition are re-checked inside
+     * the transaction, so concurrent handlers cannot both apply a
+     * transition or double-notify. Asking for the status the repair
+     * already has is an idempotent no-op (changed=false, no post,
+     * no notification, no audit row). Status flipping is capped at
+     * 10 changes per repair per hour to stop notification spam.
+     *
+     * @return array{record: Repair, changed: bool}
+     * @throws \DomainException invalid transition from current status
+     * @throws \OverflowException too many status changes this hour
      */
-    public function changeStatus(User $actor, Discussion $discussion, ?Repair $repair, string $newStatus): Repair
+    public function changeStatus(User $actor, Discussion $discussion, ?Repair $repair, string $newStatus): array
     {
         $statusTags = $this->config->statusTags(); // legacy only, for stripping old status tags
-
-        $oldStatus = $repair ? $repair->status : $this->statusFromTags($discussion);
-        $oldTags = $discussion->tags->all();
         $statusTagIds = array_values(array_filter(array_map(
             fn ($tag) => $tag ? (int) $tag->id : null,
             $statusTags
         )));
+        $oldTags = $discussion->tags->all();
 
-        $run = function () use ($actor, $discussion, $repair, $newStatus, $oldStatus, $oldTags, $statusTagIds) {
-            $record = (new Discussion())->getConnection()->transaction(function () use ($actor, $discussion, $repair, $newStatus, $oldStatus, $statusTagIds) {
-                $record = $repair ?: new Repair();
-                if (! $record->exists) {
-                    // Backfill a structured record for legacy repair threads.
-                    $record->discussion_id = $discussion->id;
-                    $record->user_id = $discussion->user_id;
-                    $record->category = 'other';
-                    $record->urgency = 'normal';
+        $run = function () use ($actor, $discussion, $newStatus, $oldTags, $statusTagIds) {
+            $result = (new Discussion())->getConnection()->transaction(
+                function () use ($actor, $discussion, $newStatus, $statusTagIds) {
+                    $lockedDiscussion = Discussion::query()
+                        ->where('id', $discussion->id)
+                        ->lockForUpdate()
+                        ->first() ?? $discussion;
+                    $lockedDiscussion->load('tags');
+
+                    $record = Repair::tableExists()
+                        ? Repair::query()
+                            ->where('discussion_id', $lockedDiscussion->id)
+                            ->lockForUpdate()
+                            ->first()
+                        : null;
+
+                    $oldStatus = $record ? $record->status
+                        : $this->statusFromTags($lockedDiscussion);
+
+                    if ($oldStatus === $newStatus) {
+                        if (! $record) {
+                            // Legacy thread: backfill the record so
+                            // the status is structured from now on,
+                            // still without post/notification.
+                            $record = new Repair();
+                            $record->discussion_id = $lockedDiscussion->id;
+                            $record->user_id = $lockedDiscussion->user_id;
+                            $record->category = 'other';
+                            $record->urgency = 'normal';
+                            $record->status = $newStatus;
+                            $record->save();
+                        }
+
+                        return ['record' => $record, 'changed' => false,
+                            'discussion' => $lockedDiscussion];
+                    }
+
+                    if (! RepairStatus::canTransition($oldStatus, $newStatus)) {
+                        $fromLabel = $oldStatus ? RepairStatus::LABELS[$oldStatus] : '未知';
+                        throw new \DomainException(
+                            "不能从「{$fromLabel}」直接改为「".RepairStatus::LABELS[$newStatus].'」。'
+                        );
+                    }
+
+                    if ($this->recentStatusChangeCount((int) $lockedDiscussion->id) >= 10) {
+                        throw new \OverflowException('该维修单状态变更太频繁，请稍后再试。');
+                    }
+
+                    if (! $record) {
+                        // Backfill a structured record for legacy repair threads.
+                        $record = new Repair();
+                        $record->discussion_id = $lockedDiscussion->id;
+                        $record->user_id = $lockedDiscussion->user_id;
+                        $record->category = 'other';
+                        $record->urgency = 'normal';
+                    }
+                    $record->status = $newStatus;
+                    if ($newStatus === RepairStatus::PROCESSING) {
+                        $record->assignee_id = $actor->id;
+                    }
+                    $record->save();
+
+                    // Strip any legacy status tags; status is structured only.
+                    $currentIds = $lockedDiscussion->tags->pluck('id')
+                        ->map(fn ($id) => (int) $id)->all();
+                    $newIds = array_values(array_diff($currentIds, $statusTagIds));
+                    if ($newIds !== $currentIds) {
+                        $lockedDiscussion->tags()->sync($newIds);
+                    }
+
+                    $this->writeAuditLog($record, $actor, $oldStatus, $newStatus);
+
+                    // In-thread audit trail; also gives subscribers the
+                    // standard reply notification.
+                    $post = new CommentPost();
+                    $post->discussion_id = $lockedDiscussion->id;
+                    $post->user_id = $actor->id;
+                    $post->content = '维修状态已更新为：'.RepairStatus::LABELS[$newStatus].'。';
+                    $post->created_at = Carbon::now();
+                    $post->save();
+
+                    $lockedDiscussion->setLastPost($post);
+                    $lockedDiscussion->refreshCommentCount();
+                    $lockedDiscussion->save();
+
+                    return ['record' => $record, 'changed' => true,
+                        'discussion' => $lockedDiscussion];
                 }
-                $record->status = $newStatus;
-                if ($newStatus === RepairStatus::PROCESSING) {
-                    $record->assignee_id = $actor->id;
-                }
-                $record->save();
+            );
 
-                // Strip any legacy status tags; status is structured only.
-                $currentIds = $discussion->tags->pluck('id')->map(fn ($id) => (int) $id)->all();
-                $newIds = array_values(array_diff($currentIds, $statusTagIds));
-                if ($newIds !== $currentIds) {
-                    $discussion->tags()->sync($newIds);
-                }
+            if (! $result['changed']) {
+                return $result;
+            }
 
-                $this->writeAuditLog($record, $actor, $oldStatus, $newStatus);
-
-                // In-thread audit trail; also gives subscribers the
-                // standard reply notification.
-                $post = new CommentPost();
-                $post->discussion_id = $discussion->id;
-                $post->user_id = $actor->id;
-                $post->content = '维修状态已更新为：'.RepairStatus::LABELS[$newStatus].'。';
-                $post->created_at = Carbon::now();
-                $post->save();
-
-                $discussion->setLastPost($post);
-                $discussion->refreshCommentCount();
-                $discussion->save();
-
-                return $record;
-            });
-
-            $this->events->dispatch(new DiscussionWasTagged($discussion, $actor, $oldTags));
+            $lockedDiscussion = $result['discussion'];
+            $this->events->dispatch(new DiscussionWasTagged($lockedDiscussion, $actor, $oldTags));
 
             try {
-                $author = $discussion->user;
+                $author = $lockedDiscussion->user;
                 if ($author && (int) $author->id !== (int) $actor->id) {
                     $this->notifications->sync(
-                        new RepairStatusChangedBlueprint($discussion, $actor, $newStatus),
+                        new RepairStatusChangedBlueprint($lockedDiscussion, $actor, $newStatus),
                         [$author]
                     );
                 }
@@ -223,17 +300,35 @@ class RepairService
                 error_log('[leungking-repair-form] repairStatusChanged notification failed: '.$e->getMessage());
             }
 
-            return $record;
+            return $result;
         };
 
         // One alert/email per user for this action even if the author is
         // also subscribed to the thread (Flarum 2.1 NotificationScope).
         $scopeClass = 'Flarum\\Notification\\NotificationScope';
-        if (class_exists($scopeClass) && method_exists($scopeClass, 'run')) {
-            return $scopeClass::run($run);
-        }
+        $result = (class_exists($scopeClass) && method_exists($scopeClass, 'run'))
+            ? $scopeClass::run($run)
+            : $run();
 
-        return $run();
+        return ['record' => $result['record'], 'changed' => $result['changed']];
+    }
+
+    /** Status changes logged for this repair in the last hour. */
+    private function recentStatusChangeCount(int $discussionId): int
+    {
+        try {
+            $connection = (new Repair())->getConnection();
+            if (! $connection->getSchemaBuilder()->hasTable('hooey_repair_status_logs')) {
+                return 0;
+            }
+
+            return $connection->table('hooey_repair_status_logs')
+                ->where('discussion_id', $discussionId)
+                ->where('created_at', '>', Carbon::now()->subHour())
+                ->count();
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     public function statusFromTags(Discussion $discussion): ?string

@@ -33,7 +33,7 @@ class CreateRepairController implements RequestHandlerInterface
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         $actor = RequestUtil::getActor($request);
-        if ($actor->isGuest()) {
+        if (! RepairConfig::isActiveUser($actor)) {
             throw new PermissionDeniedException();
         }
 
@@ -103,6 +103,19 @@ class CreateRepairController implements RequestHandlerInterface
             ]]], 403);
         }
 
+        // Rate limit: 5 repairs/hour per resident (30 for admins
+        // reporting on others' behalf), counted from the structured
+        // table. A per-user named lock held for the rest of the
+        // request serializes concurrent submissions so the count
+        // cannot be raced past the limit.
+        $limit = $actor->isAdmin() ? 30 : 5;
+        if (! $this->acquireCreateLock((int) $actor->id)
+            || $this->service->recentCreateCount($actor) >= $limit) {
+            return new JsonResponse(['errors' => [[
+                'detail' => '提交太频繁，请稍后再试（每小时最多 '.$limit.' 单）。',
+            ]]], 429);
+        }
+
         if (! $this->config->parentTag()) {
             return new JsonResponse(['errors' => [[
                 'detail' => '维修板块尚未配置完成，请联系管理员（自检：/api/hooey/admin/repairs/self-check）。',
@@ -137,5 +150,30 @@ class CreateRepairController implements RequestHandlerInterface
             'status' => $repair->status,
             'status_label' => RepairStatus::LABELS[$repair->status],
         ]], 201);
+    }
+
+    /**
+     * MySQL/MariaDB named lock per user, held until the request's
+     * DB connection closes (same pattern as the election household
+     * lock). Non-MySQL drivers rely on the count check alone.
+     */
+    private function acquireCreateLock(int $userId): bool
+    {
+        try {
+            $connection = (new \Hooey\RepairForm\Repair())->getConnection();
+
+            if ($connection->getDriverName() !== 'mysql') {
+                return true;
+            }
+
+            $row = $connection->selectOne(
+                'SELECT GET_LOCK(?, 2) AS locked',
+                ['hooey-repair-create-'.$userId]
+            );
+
+            return $row && (int) $row->locked === 1;
+        } catch (\Throwable $e) {
+            return false; // fail closed
+        }
     }
 }

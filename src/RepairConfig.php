@@ -33,6 +33,34 @@ class RepairConfig
     public const DEFAULT_PARENT_SLUG = 'property';
     public const DEFAULT_HANDLER_GROUP_NAME = '物业服务';
 
+    /** Admin / Guest / Member: never a handler group. */
+    public const UNSAFE_HANDLER_GROUP_IDS = [1, 2, 3];
+
+    /**
+     * Active account: logged in, email confirmed, not suspended
+     * (suspended_until only exists with flarum/suspend installed).
+     */
+    public static function isActiveUser(User $actor): bool
+    {
+        if ($actor->isGuest() || ! (bool) $actor->getAttribute('is_email_confirmed')) {
+            return false;
+        }
+
+        $suspendedUntil = $actor->getAttribute('suspended_until');
+
+        if ($suspendedUntil !== null && $suspendedUntil !== '') {
+            $until = $suspendedUntil instanceof \DateTimeInterface
+                ? $suspendedUntil->getTimestamp()
+                : strtotime((string) $suspendedUntil);
+
+            if ($until !== false && $until > time()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @var array<string, mixed>|null per-request cache for forum serialization */
     private static ?array $forumCache = null;
 
@@ -102,7 +130,35 @@ class RepairConfig
         return $ids;
     }
 
-    public function handlerGroup(): ?Group
+    /**
+     * The certified-resident group, resolved the same way the
+     * residences extension resolves it (its setting, then the
+     * 认证住户 name), so the handler group can be kept distinct
+     * from it. Admin/Guest are never accepted here either.
+     */
+    public function residentGroup(): ?Group
+    {
+        try {
+            $id = (int) $this->settings->get('hooey-residences.group_resident', 0);
+            if ($id > 0 && ! in_array($id, [1, 2], true)) {
+                $group = Group::query()->find($id);
+                if ($group) {
+                    return $group;
+                }
+            }
+
+            $group = Group::query()
+                ->where('name_singular', '认证住户')
+                ->orWhere('name_plural', '认证住户')
+                ->first();
+
+            return $group && ! in_array((int) $group->id, [1, 2], true) ? $group : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    private function rawHandlerGroup(): ?Group
     {
         try {
             $id = (int) $this->settings->get(self::SETTING_HANDLER_GROUP_ID, 0);
@@ -124,9 +180,43 @@ class RepairConfig
         }
     }
 
+    /**
+     * Why the configured handler group is unusable, or null when it
+     * is fine. A handler group that is Admin/Guest/Member, or the
+     * certified-resident group itself, would make (nearly) every
+     * resident a repair handler able to change statuses and read
+     * contact details, so it is rejected and reported instead.
+     */
+    public function handlerGroupIssue(): ?string
+    {
+        $group = $this->rawHandlerGroup();
+
+        if (! $group) {
+            return 'handler_group_not_found:'.$this->handlerGroupName();
+        }
+
+        if (in_array((int) $group->id, self::UNSAFE_HANDLER_GROUP_IDS, true)) {
+            return 'handler_group_unsafe:'.$group->id
+                .'（Admin/Guest/Member 不能作为维修处理组）';
+        }
+
+        $resident = $this->residentGroup();
+        if ($resident && (int) $resident->id === (int) $group->id) {
+            return 'handler_group_is_resident_group:'.$group->id
+                .'（维修处理组不能是认证住户组，否则全体认证住户都能改维修状态）';
+        }
+
+        return null;
+    }
+
+    public function handlerGroup(): ?Group
+    {
+        return $this->handlerGroupIssue() === null ? $this->rawHandlerGroup() : null;
+    }
+
     public function isHandler(User $actor): bool
     {
-        if ($actor->isGuest()) {
+        if (! self::isActiveUser($actor)) {
             return false;
         }
         if ($actor->isAdmin()) {
@@ -152,12 +242,15 @@ class RepairConfig
         }
 
         try {
-            return User::query()
-                ->whereHas('groups', function ($q) use ($group) {
-                    $q->where('groups.id', $group->id);
-                })
-                ->get()
-                ->all();
+            return array_values(array_filter(
+                User::query()
+                    ->whereHas('groups', function ($q) use ($group) {
+                        $q->where('groups.id', $group->id);
+                    })
+                    ->get()
+                    ->all(),
+                fn (User $u) => self::isActiveUser($u)
+            ));
         } catch (\Throwable $e) {
             return [];
         }
