@@ -10,7 +10,7 @@ app.initializers.add('leungking-repair-form-admin', () => {
   };
 
   try {
-    (app as any).extensionData
+    (app as any).registry
       .for('leungking-repair-form')
       .registerSetting({ setting: 'hooey-repair-form.parent_tag_slug', label: t('parent_tag_slug_label'), help: t('parent_tag_slug_help'), type: 'text' })
       .registerSetting({ setting: 'hooey-repair-form.status_pending_slug', label: t('status_pending_slug_label'), type: 'text' })
@@ -18,7 +18,7 @@ app.initializers.add('leungking-repair-form-admin', () => {
       .registerSetting({ setting: 'hooey-repair-form.status_done_slug', label: t('status_done_slug_label'), type: 'text' })
       .registerSetting({ setting: 'hooey-repair-form.handler_group_name', label: t('handler_group_name_label'), help: t('handler_group_name_help'), type: 'text' })
       .registerSetting({ setting: 'hooey-repair-form.handler_group_id', label: t('handler_group_id_label'), help: t('handler_group_id_help'), type: 'text' })
-      .registerSetting({ setting: 'hooey-repair-form.require_verified', label: t('require_verified_label'), help: t('require_verified_help'), type: 'boolean' });
+      .registerSetting({ setting: 'hooey-repair-form.require_verified', label: t('require_verified_label'), help: t('require_verified_help'), type: 'bool' });
   } catch (e) {
     // Settings still exist with defaults; self-check endpoint shows
     // the resolved values even if this registration API changes.
