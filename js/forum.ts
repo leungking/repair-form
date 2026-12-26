@@ -288,7 +288,7 @@ class RepairPage extends Component {
 
     return m('div.container', [
       m('h2', '维修申报'),
-      m('p', '提交后将在管家处版块生成维修帖，状态为待处理，物业会收到通知。联系方式、预约时间和精确房号只留给物业，不写进帖子正文。'),
+      m('p', '联系方式、预约时间、房号只给物业，不公开。'),
       requireVerified && this.houses.length === 0
         ? m('div.Alert.Alert--error', '你还没有认证房屋。维修申报需先完成房屋认证；如为租户或代报，请联系物业或业委会。')
         : null,
