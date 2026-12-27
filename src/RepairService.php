@@ -277,6 +277,7 @@ class RepairService
                     $lockedDiscussion->save();
 
                     return ['record' => $record, 'changed' => true,
+                        'tags_changed' => $newIds !== $currentIds,
                         'discussion' => $lockedDiscussion];
                 }
             );
@@ -286,7 +287,14 @@ class RepairService
             }
 
             $lockedDiscussion = $result['discussion'];
-            $this->events->dispatch(new DiscussionWasTagged($lockedDiscussion, $actor, $oldTags));
+            // Only when legacy status tags were actually stripped.
+            // Dispatching with unchanged tags makes flarum/tags try to
+            // create a DiscussionTaggedPost for a no-op change, which
+            // fails on the post_mentions_tag FK and 500s the request
+            // even though the status change itself already committed.
+            if (! empty($result['tags_changed'])) {
+                $this->events->dispatch(new DiscussionWasTagged($lockedDiscussion, $actor, $oldTags));
+            }
 
             try {
                 $author = $lockedDiscussion->user;
