@@ -37,6 +37,8 @@ return [
         ->default(RepairConfig::SETTING_HANDLER_GROUP_NAME, RepairConfig::DEFAULT_HANDLER_GROUP_NAME)
         ->default(RepairConfig::SETTING_HANDLER_GROUP_ID, '')
         ->default(RepairConfig::SETTING_REQUIRE_VERIFIED, '1')
+        ->default(RepairConfig::SETTING_PUBLIC_PROGRESS, '1')
+        ->default(RepairConfig::SETTING_PUBLIC_GUEST, '0')
         // Resolved config for JS (IDs found by slug/name, cached per
         // request, guarded so forum payloads never fail on this).
         ->serializeToForum('hooeyRepairParentTagId', RepairConfig::SETTING_PARENT_SLUG, fn () => RepairConfig::forumValue('parent_tag_id'))
@@ -45,7 +47,9 @@ return [
         ->serializeToForum('hooeyRepairStatusTagSlugs', RepairConfig::SETTING_STATUS_SLUGS[RepairStatus::PENDING], fn () => RepairConfig::forumValue('status_tag_slugs'))
         ->serializeToForum('hooeyRepairHandlerGroupId', RepairConfig::SETTING_HANDLER_GROUP_NAME, fn () => RepairConfig::forumValue('handler_group_id'))
         ->serializeToForum('hooeyRepairHandlerGroupName', RepairConfig::SETTING_HANDLER_GROUP_NAME, fn () => RepairConfig::forumValue('handler_group_name'))
-        ->serializeToForum('hooeyRepairRequireVerified', RepairConfig::SETTING_REQUIRE_VERIFIED, fn () => RepairConfig::forumValue('require_verified')),
+        ->serializeToForum('hooeyRepairRequireVerified', RepairConfig::SETTING_REQUIRE_VERIFIED, fn () => RepairConfig::forumValue('require_verified'))
+        ->serializeToForum('hooeyRepairPublicProgress', RepairConfig::SETTING_PUBLIC_PROGRESS, fn () => RepairConfig::forumValue('public_progress'))
+        ->serializeToForum('hooeyRepairPublicGuest', RepairConfig::SETTING_PUBLIC_GUEST, fn () => RepairConfig::forumValue('public_guest')),
 
     (new Extend\Notification())
         ->type(RepairCreatedBlueprint::class, ['alert', 'email'])

@@ -22,6 +22,8 @@ class RepairConfig
     public const SETTING_HANDLER_GROUP_NAME = 'hooey-repair-form.handler_group_name';
     public const SETTING_HANDLER_GROUP_ID = 'hooey-repair-form.handler_group_id';
     public const SETTING_REQUIRE_VERIFIED = 'hooey-repair-form.require_verified';
+    public const SETTING_PUBLIC_PROGRESS = 'hooey-repair-form.public_progress';
+    public const SETTING_PUBLIC_GUEST = 'hooey-repair-form.public_guest';
 
     /** @var array<string, string> status => setting key for its tag slug */
     public const SETTING_STATUS_SLUGS = [
@@ -101,6 +103,36 @@ class RepairConfig
         $value = $this->settings->get(self::SETTING_REQUIRE_VERIFIED, '1');
 
         return ! in_array($value, ['0', 0, false, 'false', ''], true);
+    }
+
+    /**
+     * Public progress (default on): logged-in neighbours can see every
+     * repair's title/category/status/timeline on /repairs and in the
+     * thread sidebar. Room number, contact and appointment stay
+     * author + handler only regardless. Off = old behaviour (own
+     * repairs only for non-handlers).
+     */
+    public function publicProgress(): bool
+    {
+        $value = $this->settings->get(self::SETTING_PUBLIC_PROGRESS, '1');
+
+        return ! in_array($value, ['0', 0, false, 'false', ''], true);
+    }
+
+    /**
+     * Guests may open the public progress list (default off). Even
+     * when off, a guest who can view a repair thread still sees its
+     * status in that thread when public progress is on — the status
+     * is already in the thread's own reply posts.
+     */
+    public function publicGuest(): bool
+    {
+        if (! $this->publicProgress()) {
+            return false;
+        }
+        $value = $this->settings->get(self::SETTING_PUBLIC_GUEST, '0');
+
+        return in_array($value, ['1', 1, true, 'true'], true);
     }
 
     public function parentTag(): ?Tag
@@ -288,6 +320,8 @@ class RepairConfig
             'handler_group_id' => null,
             'handler_group_name' => self::DEFAULT_HANDLER_GROUP_NAME,
             'require_verified' => true,
+            'public_progress' => true,
+            'public_guest' => false,
         ];
 
         try {
@@ -308,6 +342,8 @@ class RepairConfig
                 'handler_group_id' => $group ? (int) $group->id : null,
                 'handler_group_name' => $config->handlerGroupName(),
                 'require_verified' => $config->requireVerified(),
+                'public_progress' => $config->publicProgress(),
+                'public_guest' => $config->publicGuest(),
             ];
         } catch (\Throwable $e) {
             self::$forumCache = $fallback;

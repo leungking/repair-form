@@ -18,30 +18,31 @@ $check = function (bool $cond, string $label) use (&$failures) {
     }
 };
 
-// Valid forward path + reopen.
+// Any switch between 已受理/处理中/已完成 is allowed for handlers.
 $check(RepairStatus::canTransition('pending', 'processing'), 'pending -> processing');
 $check(RepairStatus::canTransition('processing', 'done'), 'processing -> done');
 $check(RepairStatus::canTransition('done', 'processing'), 'done -> processing (reopen)');
+$check(RepairStatus::canTransition('pending', 'done'), 'pending -> done (small job)');
+$check(RepairStatus::canTransition('processing', 'pending'), 'processing -> pending (back to accepted)');
+$check(RepairStatus::canTransition('done', 'pending'), 'done -> pending (reopen)');
 
-// Skipping, backwards, same-state and junk are rejected.
-$check(! RepairStatus::canTransition('pending', 'done'), 'pending -/-> done (no skip)');
-$check(! RepairStatus::canTransition('processing', 'pending'), 'processing -/-> pending');
-$check(! RepairStatus::canTransition('done', 'pending'), 'done -/-> pending');
+// Same-state and junk are rejected.
+$check(RepairStatus::LABELS['pending'] === '已受理', 'pending label is 已受理');
 $check(! RepairStatus::canTransition('pending', 'pending'), 'pending -/-> pending (same)');
 $check(! RepairStatus::canTransition('done', 'done'), 'done -/-> done (same)');
 $check(! RepairStatus::canTransition('pending', 'bogus'), 'unknown target rejected');
 $check(! RepairStatus::canTransition('pending', ''), 'empty target rejected');
 
-// Legacy threads without a status may only enter processing.
+// Legacy threads without a status may be set to any status.
 $check(RepairStatus::canTransition(null, 'processing'), 'null -> processing (legacy)');
-$check(! RepairStatus::canTransition(null, 'done'), 'null -/-> done (legacy)');
-$check(! RepairStatus::canTransition(null, 'pending'), 'null -/-> pending (legacy)');
+$check(RepairStatus::canTransition(null, 'done'), 'null -> done (legacy)');
+$check(RepairStatus::canTransition(null, 'pending'), 'null -> pending (legacy)');
 
 // nextStatuses mirrors the transition table.
-$check(RepairStatus::nextStatuses('pending') === ['processing'], 'next(pending)');
-$check(RepairStatus::nextStatuses('processing') === ['done'], 'next(processing)');
-$check(RepairStatus::nextStatuses('done') === ['processing'], 'next(done)');
-$check(RepairStatus::nextStatuses(null) === ['processing'], 'next(null)');
+$check(RepairStatus::nextStatuses('pending') === ['processing', 'done'], 'next(pending)');
+$check(RepairStatus::nextStatuses('processing') === ['pending', 'done'], 'next(processing)');
+$check(RepairStatus::nextStatuses('done') === ['pending', 'processing'], 'next(done)');
+$check(RepairStatus::nextStatuses(null) === ['pending', 'processing', 'done'], 'next(null)');
 
 // Defaults stay in sync: every status has a slug and a label.
 foreach (array_keys(RepairStatus::LABELS) as $status) {

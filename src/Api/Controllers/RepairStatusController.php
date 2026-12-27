@@ -18,11 +18,11 @@ use Psr\Http\Server\RequestHandlerInterface;
 /**
  * POST /api/hooey/repairs/{id}/status — handler/admin only.
  *
- * Accepts {status: 'processing'|'done'} (legacy {status_tag_id} still
- * mapped through the resolved config). Valid transitions only:
- * pending -> processing -> done, done -> processing (reopen). Updates
- * the structured record, syncs the status tag, writes an audit log row,
- * adds an in-thread reply post and notifies the author.
+ * Accepts {status: 'pending'|'processing'|'done'} = 已受理/处理中/已完成
+ * (legacy {status_tag_id} still mapped through the resolved config).
+ * Handlers may switch to any other status. Updates the structured
+ * record, writes an audit log row, adds an in-thread reply post (the
+ * public progress trail) and notifies the author.
  */
 class RepairStatusController implements RequestHandlerInterface
 {

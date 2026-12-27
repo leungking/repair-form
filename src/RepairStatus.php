@@ -23,22 +23,25 @@ final class RepairStatus
 
     /** @var array<string, string> status => display label */
     public const LABELS = [
-        self::PENDING => '待处理',
+        self::PENDING => '已受理',
         self::PROCESSING => '处理中',
         self::DONE => '已完成',
     ];
 
     /**
-     * Allowed transitions: pending -> processing -> done, plus reopen
-     * done -> processing. Skipping (pending -> done) and going backwards
-     * to pending are rejected so the audit trail stays meaningful.
+     * Allowed transitions: a handler may move a repair to any other
+     * status (已受理 / 处理中 / 已完成) — e.g. a small job can go
+     * straight to done, and a finished job can be reopened to either
+     * earlier state. Every change is audit-logged and posted in the
+     * thread, so flexibility does not lose the trail. Same-state is
+     * an idempotent no-op handled by the caller, not a transition.
      *
      * @var array<string, string[]>
      */
     public const TRANSITIONS = [
-        self::PENDING => [self::PROCESSING],
-        self::PROCESSING => [self::DONE],
-        self::DONE => [self::PROCESSING],
+        self::PENDING => [self::PROCESSING, self::DONE],
+        self::PROCESSING => [self::PENDING, self::DONE],
+        self::DONE => [self::PENDING, self::PROCESSING],
     ];
 
     /** @var array<string, string> category key => label */
@@ -70,10 +73,10 @@ final class RepairStatus
             return false;
         }
 
-        // Legacy discussions may have no status tag/record yet; the first
-        // handler action may only move them into processing.
+        // Legacy discussions may have no status record yet; the first
+        // handler action may set any status (backfills the record).
         if ($from === null || ! self::isStatus($from)) {
-            return $to === self::PROCESSING;
+            return true;
         }
 
         return in_array($to, self::TRANSITIONS[$from], true);
@@ -83,7 +86,7 @@ final class RepairStatus
     public static function nextStatuses(?string $from): array
     {
         if ($from === null || ! self::isStatus($from)) {
-            return [self::PROCESSING];
+            return array_keys(self::LABELS);
         }
 
         return self::TRANSITIONS[$from];

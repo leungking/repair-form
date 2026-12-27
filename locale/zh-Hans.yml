@@ -3,7 +3,7 @@ leungking-repair-form:
     settings:
       parent_tag_slug_label: 管家处标签 slug
       parent_tag_slug_help: 维修帖所属板块标签的 slug，默认 property。
-      status_pending_slug_label: 待处理状态标签 slug
+      status_pending_slug_label: 已受理状态标签 slug
       status_processing_slug_label: 处理中状态标签 slug
       status_done_slug_label: 已完成状态标签 slug
       handler_group_name_label: 处理组名称
@@ -12,6 +12,10 @@ leungking-repair-form:
       handler_group_id_help: 填写后优先按 ID 解析，留空则按名称。
       require_verified_label: 仅认证住户可申报
       require_verified_help: 默认开启。关闭后未认证用户（如租户）也可申报；选择房屋时仍须是本人认证房屋。
+      public_progress_label: 公开维修进度
+      public_progress_help: 默认开启。登录邻居可在「维修进度」页和帖内看到全部维修单的标题、类别、状态（已受理/处理中/已完成）和时间；房号、联系方式、预约时间始终只给作者与物业/管理员。关闭后非物业只能看自己的维修单。
+      public_guest_label: 游客也可看维修进度
+      public_guest_help: 默认关闭。开启后未登录游客也能打开「维修进度」列表（仍不含房号、联系方式、预约时间）。
   forum:
     notifications:
       repair_created_text: "{user} 提交了新的维修申报"

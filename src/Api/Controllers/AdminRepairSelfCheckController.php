@@ -114,6 +114,8 @@ class AdminRepairSelfCheckController implements RequestHandlerInterface
             ],
             'warnings' => $handlerIssue !== null ? [$handlerIssue] : [],
             'require_verified' => $this->config->requireVerified(),
+            'public_progress' => $this->config->publicProgress(),
+            'public_guest' => $this->config->publicGuest(),
             'tables' => [
                 'hooey_repairs' => $hasRepairTable,
                 'membership_status_column' => $membershipStatusColumn,

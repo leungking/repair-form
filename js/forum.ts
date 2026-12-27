@@ -12,11 +12,12 @@ import m from 'mithril';
 // fallback if serialization is unavailable.
 type RepairStatusKey = 'pending' | 'processing' | 'done';
 const STATUS_KEYS: RepairStatusKey[] = ['pending', 'processing', 'done'];
-const STATUS_LABELS: Record<string, string> = { pending: '待处理', processing: '处理中', done: '已完成' };
+const STATUS_LABELS: Record<string, string> = { pending: '已受理', processing: '处理中', done: '已完成' };
+const STATUS_COLORS: Record<string, string> = { pending: '#b26a00', processing: '#1565c0', done: '#2e7d32' };
 const NEXT_STATUSES: Record<string, RepairStatusKey[]> = {
-  pending: ['processing'],
-  processing: ['done'],
-  done: ['processing'],
+  pending: ['processing', 'done'],
+  processing: ['pending', 'done'],
+  done: ['pending', 'processing'],
 };
 const CATEGORIES: Record<string, string> = {
   plumbing_electric: '水电',
@@ -102,6 +103,45 @@ function apiError(err: any, fallback: string): string {
   return fallback;
 }
 
+function statusBadge(status: string | null) {
+  if (!status || !STATUS_LABELS[status]) return null;
+  return m('span', {
+    style: `display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; background:${STATUS_COLORS[status]}; font-size:13px; white-space:nowrap;`,
+  }, STATUS_LABELS[status]);
+}
+
+// 已受理 → 处理中 → 已完成 step bar; reached steps filled, with the
+// time each status was entered (from the public history timeline).
+function progressSteps(row: any) {
+  const current = row && row.status;
+  if (!current || !STATUS_LABELS[current]) return null;
+  const reached = STATUS_KEYS.indexOf(current);
+  const at: Record<string, string> = {};
+  (row.history || []).forEach((h: any) => { if (h && h.status && h.at) at[h.status] = String(h.at).slice(0, 16); });
+  return m('div', { style: 'display:flex; align-items:flex-start; margin:8px 0 2px;' },
+    STATUS_KEYS.map((key, i) => [
+      i > 0 ? m('div', { style: `flex:1; height:2px; margin-top:7px; background:${i <= reached ? STATUS_COLORS[key] : 'rgba(127,127,127,0.35)'};` }) : null,
+      m('div', { style: 'text-align:center; min-width:64px;' }, [
+        m('div', {
+          style: `width:14px; height:14px; margin:0 auto; border-radius:50%; box-sizing:border-box; border:2px solid ${STATUS_COLORS[key]}; background:${i <= reached ? STATUS_COLORS[key] : 'transparent'};`,
+        }),
+        m('div', { style: `font-size:13px; ${i === reached ? 'font-weight:bold;' : 'opacity:0.75;'}` }, STATUS_LABELS[key]),
+        at[key] ? m('div', { style: 'font-size:12px; opacity:0.65;' }, at[key]) : null,
+      ]),
+    ])
+  );
+}
+
+async function confirmStatusChange(status: RepairStatusKey): Promise<boolean> {
+  if (typeof (app as any).confirm === 'function') {
+    return !!(await (app as any).confirm({
+      message: `确定将维修状态改为「${STATUS_LABELS[status]}」吗？`,
+      confirmText: '确定',
+    }));
+  }
+  return true;
+}
+
 class RepairsPage extends Component {
   loading: boolean = true;
   items: any[] = [];
@@ -113,10 +153,6 @@ class RepairsPage extends Component {
 
   oninit(vnode: any) {
     super.oninit(vnode);
-    if (!(app as any).session.user) {
-      this.loading = false;
-      return;
-    }
     this.fetch();
   }
 
@@ -141,21 +177,51 @@ class RepairsPage extends Component {
     );
   }
 
-  view() {
-    if (!(app as any).session.user) {
-      return m('div.container', [m('h2', '维修列表'), m('p', '请先登录后查看。')]);
-    }
-    if (this.loading) return m('div.container', [m('h2', '维修列表'), m('p', '加载中…')]);
-    if (this.error) return m('div.container', [m('h2', '维修列表'), m('div.Alert.Alert--error', this.error)]);
+  async changeStatus(row: any, status: RepairStatusKey) {
+    if (!(await confirmStatusChange(status))) return;
+    (app as any).request({
+      method: 'POST',
+      url: '/api/hooey/repairs/' + row.id + '/status',
+      body: { status },
+    }).then(
+      () => { this.fetch(); },
+      (err: any) => { this.error = apiError(err, '改状态失败，请检查权限后重试。'); m.redraw(); }
+    );
+  }
 
-    const scopeNote = this.meta && this.meta.scope === 'all' ? '全部维修单（物业 / 管理员视角）' : '我的维修单';
+  view() {
+    if (this.loading) return m('div.container', [m('h2', '维修进度'), m('p', '加载中…')]);
+    if (this.error) {
+      return m('div.container', [
+        m('h2', '维修进度'),
+        m('div.Alert.Alert--error', (app as any).session.user ? this.error : '请先登录后查看维修进度。'),
+      ]);
+    }
+
+    const scopeNote = this.meta && this.meta.scope === 'all'
+      ? '全部维修单（物业 / 管理员视角，含联系方式）'
+      : this.meta && this.meta.scope === 'public'
+        ? '全部维修单进度（房号、联系方式不公开）'
+        : '我的维修单';
+    const counts = (this.meta && this.meta.counts_by_status) || null;
     const options = (this.meta && this.meta.status_options) || STATUS_KEYS.map((s) => ({ status: s, name: STATUS_LABELS[s] }));
     const total = this.meta ? this.meta.total : this.items.length;
     const isHandler = this.meta && this.meta.scope === 'all';
 
     return m('div.container', [
-      m('h2', '维修列表'),
-      m('p', scopeNote),
+      m('h2', '维修进度'),
+      m('p', [
+        scopeNote,
+        (app as any).session.user
+          ? m('a', {
+              href: '/repair', style: 'margin-left:12px;',
+              onclick: (e: any) => { e.preventDefault(); m.route.set('/repair'); },
+            }, '申报维修')
+          : null,
+      ]),
+      counts
+        ? m('p', STATUS_KEYS.map((k) => `${STATUS_LABELS[k]} ${counts[k] || 0}`).join(' · '))
+        : null,
       m('div', { style: CARD_STYLE }, [
         m('div', { style: 'display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;' }, [
           m('button.Button', { disabled: this.status === '', onclick: () => { this.status = ''; this.page = 1; this.fetch(); } }, '全部'),
@@ -184,18 +250,31 @@ class RepairsPage extends Component {
                   onclick: (e: any) => { e.preventDefault(); m.route.set('/d/' + d.id); },
                 }, d.title),
               ]),
-              m('div', [
-                d.status_label ? `状态：${d.status_label}` : '',
-                d.category_label ? ` · 类别：${d.category_label}` : '',
-                d.urgency_label ? ` · 紧急程度：${d.urgency_label}` : '',
-                ` · ${d.username || ''} · ${d.comment_count} 回复`,
-              ].join('')),
+              m('div', { style: 'margin-top:4px;' }, [
+                statusBadge(d.status),
+                d.is_mine ? m('span', { style: 'margin-left:8px; opacity:0.75;' }, '我的') : null,
+                m('span', { style: 'margin-left:8px;' }, [
+                  d.category_label ? `类别：${d.category_label}` : '',
+                  d.urgency_label ? ` · 紧急程度：${d.urgency_label}` : '',
+                  ` · ${d.comment_count} 回复`,
+                ].join('')),
+              ]),
+              progressSteps(d),
               d.residence
-                ? m('div', `房屋：${d.residence.community}${d.residence.building}${d.residence.unit}${isHandler || String(d.user_id) === String((app as any).session.user && (app as any).session.user.id()) ? d.residence.room_no : ''}`)
+                ? m('div', `房屋：${d.residence.community}${d.residence.building}${d.residence.unit}${d.residence.room_no || ''}`)
                 : null,
               d.contact ? m('div', `联系方式：${d.contact}`) : null,
               d.appointment_at ? m('div', `预约上门：${d.appointment_at}`) : null,
               d.created_at ? m('div', { style: 'opacity:0.7;' }, `申报时间：${d.created_at}`) : null,
+              isHandler
+                ? m('div', { style: 'margin-top:8px;' }, STATUS_KEYS.map((status) =>
+                    m('button.Button', {
+                      style: 'margin-right:6px; margin-bottom:6px;',
+                      disabled: d.status === status,
+                      onclick: () => this.changeStatus(d, status),
+                    }, STATUS_LABELS[status])
+                  ))
+                : null,
             ])
           ),
       m('div', { style: 'margin-top:12px;' }, [
@@ -288,7 +367,13 @@ class RepairPage extends Component {
 
     return m('div.container', [
       m('h2', '维修申报'),
-      m('p', '联系方式、预约时间、房号只给物业，不公开。'),
+      m('p', [
+        '联系方式、预约时间、房号只给物业，不公开。进度（已受理/处理中/已完成）邻居可见。',
+        m('a', {
+          href: '/repairs', style: 'margin-left:12px;',
+          onclick: (e: any) => { e.preventDefault(); m.route.set('/repairs'); },
+        }, '查看维修进度'),
+      ]),
       requireVerified && this.houses.length === 0
         ? m('div.Alert.Alert--error', '你还没有认证房屋。维修申报需先完成房屋认证；如为租户或代报，请联系物业或业委会。')
         : null,
@@ -407,7 +492,8 @@ class RepairStatusChangedNotification extends Notification {
   }
 }
 
-const repairStatusCache = new Map<string, string | null>();
+const repairRowCache = new Map<string, any>();
+const repairRowFetching = new Set<string>();
 const discussionTagCache = new Map<string, string[]>();
 const discussionTagFetching = new Set<string>();
 let repairStatusError: string | null = null;
@@ -435,12 +521,17 @@ let repairStatusError: string | null = null;
     // Notification rendering is best-effort; alerts still stored.
   }
 
-  // Status change on repair threads, handlers only, valid transitions
-  // only. The author sees the status tag and follows up by replying.
+  // In-thread repair status: everyone who can view the thread sees
+  // the public progress （已受理/处理中/已完成 + times); only handlers
+  // （物业/admin) get the status-change buttons. Ordinary board posts
+  // have no repair record, so neighbours never see a status box on
+  // them (handlers still get legacy triage buttons there).
   extend((DiscussionPage as any).prototype, 'sidebarItems', function (this: any, items: any) {
     try {
       const discussion = this.discussion;
-      if (!discussion || !currentUserIsRepairHandler()) return;
+      if (!discussion) return;
+      const isHandler = currentUserIsRepairHandler();
+      if (!isHandler && forumAttr('hooeyRepairPublicProgress') === false) return;
 
       const discussionId = String(discussion.id());
       let tagIds: string[] = [];
@@ -473,32 +564,30 @@ let repairStatusError: string | null = null;
       const isRepair = !!(parentId && tagIds.includes(parentId));
       if (!isRepair) return;
 
-      // Structured status from hooey_repairs (status tags no longer exist).
-      if (!repairStatusCache.has(discussionId)) {
-        repairStatusCache.set(discussionId, null);
-        (app as any).request({ method: 'GET', url: '/api/hooey/repairs?discussion_id=' + discussionId }).then(
-          (res: any) => {
-            const row = (res.data || [])[0];
-            repairStatusCache.set(discussionId, row ? row.status : null);
-            m.redraw();
-          },
-          () => {}
-        );
+      if (!repairRowCache.has(discussionId)) {
+        if (!repairRowFetching.has(discussionId)) {
+          repairRowFetching.add(discussionId);
+          (app as any).request({ method: 'GET', url: '/api/hooey/repairs?discussion_id=' + discussionId }).then(
+            (res: any) => {
+              repairRowCache.set(discussionId, (res.data || [])[0] || null);
+              m.redraw();
+            },
+            () => {
+              repairRowCache.set(discussionId, null);
+              m.redraw();
+            }
+          );
+        }
+        return;
       }
-      const current = repairStatusCache.get(discussionId) || null;
-      const next = current ? NEXT_STATUSES[current] : (['processing'] as RepairStatusKey[]);
+      const row = repairRowCache.get(discussionId);
+      if (!row) return;
+      const current = row.status || null;
+      if (!current && !isHandler) return;
 
       const changeStatus = async (status: RepairStatusKey) => {
         repairStatusError = null;
-        // Flarum 2.1 themed confirm dialog; fall back if unavailable.
-        let confirmed = true;
-        if (typeof (app as any).confirm === 'function') {
-          confirmed = await (app as any).confirm({
-            message: `确定将维修状态改为「${STATUS_LABELS[status]}」吗？`,
-            confirmText: '确定',
-          });
-        }
-        if (!confirmed) return;
+        if (!(await confirmStatusChange(status))) return;
         (app as any).request({
           method: 'POST',
           url: '/api/hooey/repairs/' + discussionId + '/status',
@@ -517,14 +606,27 @@ let repairStatusError: string | null = null;
       items.add(
         'repair-status',
         m('div', { style: 'margin:12px 0;' }, [
-          m('div', { style: 'font-weight:bold; margin-bottom:6px;' }, '维修状态' + (current ? `：${STATUS_LABELS[current]}` : '')),
+          m('div', { style: 'font-weight:bold; margin-bottom:6px;' }, [
+            '维修状态',
+            current ? m('span', { style: 'margin-left:8px;' }, statusBadge(current)) : null,
+          ]),
+          progressSteps(row),
           repairStatusError ? m('div.Alert.Alert--error', repairStatusError) : null,
-          m('div', next.map((status) =>
-            m('button.Button', {
-              style: 'margin-right:6px; margin-bottom:6px;',
-              onclick: () => changeStatus(status),
-            }, status === 'processing' && current === 'done' ? '重新打开（处理中）' : '改为' + STATUS_LABELS[status])
-          )),
+          isHandler
+            ? m('div', { style: 'margin-top:8px;' }, STATUS_KEYS.map((status) =>
+                m('button.Button', {
+                  style: 'margin-right:6px; margin-bottom:6px;',
+                  disabled: current === status,
+                  onclick: () => changeStatus(status),
+                }, STATUS_LABELS[status])
+              ))
+            : null,
+          m('div', [
+            m('a', {
+              href: '/repairs',
+              onclick: (e: any) => { e.preventDefault(); m.route.set('/repairs'); },
+            }, '全部维修进度'),
+          ]),
         ]),
         80
       );
